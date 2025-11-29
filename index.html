@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <!-- ★ viewport を修正 ★ -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>ワンタップ・ジャンプゲーム</title>
+
+    <!-- CSSコード -->
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            overflow: hidden;
+        }
+
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            width: 100vw;
+            background-color: #1a1a1a;
+            -webkit-user-select: none;
+            -ms-user-select: none;
+            user-select: none;
+        }
+
+        canvas {
+            background-color: #87ceeb;
+            border: 2px solid #fff;
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas"></canvas>
+    
+    <!-- JavaScriptコード -->
+    <script>
+        // --- 初期設定 -----------------------------------------------------------------
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // --- アセット（画像・音声）の読み込み ------------------------------------------
+        const playerImage = new Image(); playerImage.src = 'pagu.png';
+        const groundObstacleImage = new Image(); groundObstacleImage.src = 'zeri.png';
+        const skyObstacleImage = new Image(); skyObstacleImage.src = 'obake.png';
+        const iwaImage = new Image(); iwaImage.src = 'iwa.png';
+        const backgroundImage = new Image(); backgroundImage.src = 'haikei.png';
+        const jimenImage = new Image(); jimenImage.src = 'jimen.png';
+        
+        // ★★★ 効果音ファイルを読み込む ★★★
+        const jumpSound = new Audio('jamp.wav');
+
+        // ★★★ BGMファイルを読み込む ★★★
+        const bgmSound = new Audio('bgm.wav');
+        bgmSound.loop = true;     // ループ再生
+        bgmSound.volume = 0.6;    // 音量はお好みで
+
+        let isPlayerImageLoaded = false,
+            isGroundObstacleImageLoaded = false,
+            isSkyObstacleImageLoaded = false,
+            isIwaImageLoaded = false,
+            isBackgroundImageLoaded = false,
+            isJimenImageLoaded = false;
+
+        // --- ゲーム変数 ---------------------------------------------------------------
+        let groundHeight, bgX = 0, groundX = 0;
+        const player = {
+            x: 50,
+            y: 0,
+            width: 45,
+            height: 45,
+            velocityY: 0,
+            gravity: 0.6,
+            jumpStrength: -15,
+            isJumping: false
+        };
+        let obstacles = [],
+            obstacleSpeed = 5,
+            score = 0,
+            frameCount = 0,
+            gameState = 'start';
+        let groundObstacleAspectRatio = 1,
+            skyObstacleAspectRatio = 1,
+            iwaAspectRatio = 1;
+
+        // --- 画面リサイズ対応 ---------------------------------------------------------
+        function resizeCanvas() {
+            const isLandscape = window.innerWidth > window.innerHeight;
+            canvas.width = isLandscape ? 800 : 450;
+            canvas.height = isLandscape ? 450 : 800;
+            groundHeight = canvas.height * 0.2;
+            resetGame(true);
+            draw();
+        }
+        
+        // --- 描画関数 -----------------------------------------------------------------
+        function drawBackground() {
+            if (!isBackgroundImageLoaded) return;
+            const scale = canvas.height / backgroundImage.height;
+            const scaledWidth = backgroundImage.width * scale;
+            const requiredImages = Math.ceil(canvas.width / scaledWidth) + 1;
+            for (let i = 0; i < requiredImages; i++) {
+                ctx.drawImage(backgroundImage, bgX + i * scaledWidth, 0, scaledWidth, canvas.height);
+            }
+        }
+
+        function drawGround() {
+            if (!isJimenImageLoaded) {
+                ctx.fillStyle = '#654321';
+                ctx.fillRect(0, canvas.height - groundHeight, canvas.width, groundHeight);
+                return;
+            }
+            const scale = groundHeight / jimenImage.height;
+            const scaledWidth = jimenImage.width * scale;
+            const requiredImages = Math.ceil(canvas.width / scaledWidth) + 1;
+            for (let i = 0; i < requiredImages; i++) {
+                ctx.drawImage(
+                    jimenImage,
+                    groundX + i * scaledWidth,
+                    canvas.height - groundHeight,
+                    scaledWidth,
+                    groundHeight
+                );
+            }
+        }
+
+        function drawPlayer() {
+            if (isPlayerImageLoaded) {
+                ctx.drawImage(playerImage, player.x, player.y - player.height, player.width, player.height);
+            } else {
+                ctx.fillStyle = 'orange';
+                ctx.fillRect(player.x, player.y - player.height, player.width, player.height);
+            }
+        }
+        
+        function drawObstacles() {
+            obstacles.forEach(obstacle => {
+                let imageToDraw, fallbackColor = 'green';
+                if (obstacle.type === 'sky') {
+                    imageToDraw = isSkyObstacleImageLoaded ? skyObstacleImage : null;
+                    fallbackColor = '#A9A9A9';
+                } else if (obstacle.type === 'ground-iwa' || obstacle.type === 'falling-iwa') {
+                    imageToDraw = isIwaImageLoaded ? iwaImage : null;
+                    fallbackColor = '#708090';
+                } else {
+                    imageToDraw = isGroundObstacleImageLoaded ? groundObstacleImage : null;
+                    fallbackColor = obstacle.type === 'bouncing' ? '#ff6347' : 'green';
+                }
+
+                if (imageToDraw) {
+                    ctx.drawImage(imageToDraw, obstacle.x, obstacle.y - obstacle.height, obstacle.width, obstacle.height);
+                } else {
+                    ctx.fillStyle = fallbackColor;
+                    ctx.fillRect(obstacle.x, obstacle.y - obstacle.height, obstacle.width, obstacle.height);
+                }
+            });
+        }
+        
+        function drawScore() {
+            ctx.fillStyle = 'white';
+            ctx.font = '24px Arial';
+            ctx.textAlign = 'left';
+            ctx.fillText(`Score: ${score}`, 10, 30);
+        }
+
+        function drawStartScreen() {
+            ctx.fillStyle = 'white';
+            ctx.font = '30px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('タップまたはクリックで開始', canvas.width / 2, canvas.height / 2);
+        }
+
+        function drawGameOverScreen() {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = 'white';
+            ctx.font = '40px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 40);
+            ctx.font = '24px Arial';
+            ctx.fillText(`Score: ${score}`, canvas.width / 2, canvas.height / 2);
+            ctx.font = '20px Arial';
+            ctx.fillText('タップまたはクリックでリスタート', canvas.width / 2, canvas.height / 2 + 40);
+        }
+        
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawBackground();
+            drawGround();
+            drawObstacles();
+            drawPlayer();
+            drawScore();
+            if (gameState === 'start') drawStartScreen();
+            else if (gameState === 'gameOver') drawGameOverScreen();
+        }
+
+        // --- ゲームロジック ------------------------------------------------------------
+
+        // ジャンプ処理（効果音付き）
+        function jump() {
+            if (!player.isJumping) {
+                player.isJumping = true;
+                player.velocityY = player.jumpStrength;
+
+                // 効果音を再生する
+                jumpSound.currentTime = 0; // 連続ジャンプでも頭から鳴るように
+                jumpSound.play();
+            }
+        }
+
+        function resetGame(silentReset = false) {
+            player.y = canvas.height - groundHeight;
+            player.velocityY = 0;
+            player.isJumping = false;
+            obstacles = [];
+            score = 0;
+            frameCount = 0;
+            obstacleSpeed = 5;
+            bgX = 0;
+            groundX = 0;
+            if (!silentReset) gameState = 'playing';
+        }
+
+        function update() {
+            if (gameState !== 'playing') return;
+            
+            // スクロール処理
+            if (isBackgroundImageLoaded) {
+                const scale = canvas.height / backgroundImage.height;
+                const scaledWidth = backgroundImage.width * scale;
+                bgX -= obstacleSpeed * 0.2;
+                if (bgX <= -scaledWidth) bgX = 0;
+            }
+            if (isJimenImageLoaded) {
+                const scale = groundHeight / jimenImage.height;
+                const scaledWidth = jimenImage.width * scale;
+                groundX -= obstacleSpeed;
+                if (groundX <= -scaledWidth) groundX = 0;
+            }
+
+            // プレイヤー更新
+            if (player.isJumping) {
+                player.velocityY += player.gravity;
+                player.y += player.velocityY;
+            }
+            if (player.y >= canvas.height - groundHeight) {
+                player.y = canvas.height - groundHeight;
+                player.isJumping = false;
+                player.velocityY = 0;
+            }
+
+            // 障害物生成
+            frameCount++;
+            const spawnInterval = Math.max(40, 100 - score);
+            if (frameCount > spawnInterval) {
+                frameCount = 0;
+                const rnd = Math.random();
+
+                if (rnd < 0.4) {
+                    const height = Math.random() * 40 + 20;
+                    obstacles.push({
+                        type: 'normal',
+                        x: canvas.width,
+                        y: canvas.height - groundHeight,
+                        width: height * groundObstacleAspectRatio,
+                        height: height,
+                        isAlive: true
+                    });
+                } else if (rnd < 0.6) {
+                    const height = 30;
+                    obstacles.push({
+                        type: 'bouncing',
+                        x: canvas.width,
+                        y: canvas.height - groundHeight,
+                        width: height * groundObstacleAspectRatio,
+                        height: height,
+                        velocityY: -10,
+                        gravity: 0.4,
+                        isAlive: true
+                    });
+                } else if (rnd < 0.8) {
+                    const height = 35;
+                    const initialY = canvas.height - groundHeight - player.height - (Math.random() * 80 + 20);
+                    obstacles.push({
+                        type: 'sky',
+                        x: canvas.width,
+                        y: initialY,
+                        width: height * skyObstacleAspectRatio,
+                        height: height,
+                        isAlive: true
+                    });
+                } else if (rnd < 0.9) {
+                    const height = 30;
+                    obstacles.push({
+                        type: 'ground-iwa',
+                        x: canvas.width,
+                        y: canvas.height - groundHeight,
+                        width: height * iwaAspectRatio,
+                        height: height,
+                        isAlive: true
+                    });
+                } else {
+                    const height = 35;
+                    obstacles.push({
+                        type: 'falling-iwa',
+                        x: player.x + 150 + Math.random() * 100,
+                        y: -height,
+                        width: height * iwaAspectRatio,
+                        height: height,
+                        velocityY: 1,
+                        velocityX: 0,
+                        gravity: 0.3,
+                        bounceCount: 0,
+                        isAlive: true
+                    });
+                }
+            }
+
+            // 障害物更新
+            obstacles.forEach(obstacle => {
+                if (obstacle.type !== 'falling-iwa' || obstacle.bounceCount > 0) {
+                    obstacle.x -= obstacleSpeed;
+                }
+
+                if (obstacle.type === 'bouncing') {
+                    obstacle.velocityY += obstacle.gravity;
+                    obstacle.y += obstacle.velocityY;
+                    if (obstacle.y >= canvas.height - groundHeight) {
+                        obstacle.y = canvas.height - groundHeight;
+                        obstacle.velocityY = -10;
+                    }
+                } else if (obstacle.type === 'sky') {
+                    const playerCenterY = player.y - player.height / 2;
+                    const obstacleCenterY = obstacle.y - obstacle.height / 2;
+                    const dy = playerCenterY - obstacleCenterY;
+                    const followSpeed = 0.03;
+                    obstacle.y += dy * followSpeed;
+                } else if (obstacle.type === 'falling-iwa') {
+                    obstacle.velocityY += obstacle.gravity;
+                    obstacle.y += obstacle.velocityY;
+                    if (obstacle.velocityX !== 0) obstacle.x += obstacle.velocityX;
+
+                    if (obstacle.y >= canvas.height - groundHeight) {
+                        obstacle.y = canvas.height - groundHeight;
+                        if (obstacle.bounceCount === 0) {
+                            obstacle.velocityY = -7;
+                            obstacle.velocityX = -obstacleSpeed * 0.7;
+                            obstacle.bounceCount++;
+                        } else {
+                            obstacle.isAlive = false;
+                        }
+                    }
+                }
+
+                if (!obstacle.passed && obstacle.x + obstacle.width < player.x) {
+                    score++;
+                    obstacle.passed = true;
+                    obstacleSpeed = 5 + Math.floor(score / 5);
+                }
+            });
+
+            // 障害物削除と衝突判定
+            obstacles = obstacles.filter(o => o.x + o.width > 0 && o.isAlive);
+
+            obstacles.forEach(obstacle => {
+                const collisionX =
+                    player.x < obstacle.x + obstacle.width &&
+                    player.x + player.width > obstacle.x;
+                const collisionY =
+                    player.y - player.height < obstacle.y &&
+                    player.y > obstacle.y - obstacle.height;
+
+                if (collisionX && collisionY) {
+                    gameState = 'gameOver';
+
+                    // ★ GAME OVER 時にBGMを止める ★
+                    bgmSound.pause();
+                    bgmSound.currentTime = 0;
+                }
+            });
+        }
+        
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function handleInput(event) {
+            event.preventDefault();
+
+            // ★ ユーザー操作をトリガーにBGM再生（モバイル対策）★
+            if (bgmSound.paused) {
+                bgmSound.currentTime = 0;
+                bgmSound.play().catch(err => {
+                    console.log('BGM 再生がブロックされました:', err);
+                });
+            }
+
+            if (gameState === 'playing') {
+                jump();
+            } else {
+                resetGame();
+            }
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+        document.addEventListener('keydown', e => {
+            if (e.code === 'Space') handleInput(e);
+        });
+        canvas.addEventListener('mousedown', handleInput);
+        canvas.addEventListener('touchstart', handleInput);
+
+        // --- ゲーム開始（画像読み込み後） ------------------------------------------------
+        let loadedAssetCount = 0;
+        const totalAssets = 6;
+
+        function assetLoaded() {
+            loadedAssetCount++;
+            if (loadedAssetCount === totalAssets) {
+                const playerAspectRatio = playerImage.naturalWidth / playerImage.naturalHeight;
+                player.height = 45;
+                player.width = player.height * playerAspectRatio;
+
+                groundObstacleAspectRatio = groundObstacleImage.naturalWidth / groundObstacleImage.naturalHeight;
+                skyObstacleAspectRatio = skyObstacleImage.naturalWidth / skyObstacleImage.naturalHeight;
+                iwaAspectRatio = iwaImage.naturalWidth / iwaImage.naturalHeight;
+
+                resizeCanvas();
+                gameLoop();
+            }
+        }
+
+        playerImage.onload = () => { isPlayerImageLoaded = true; assetLoaded(); };
+        groundObstacleImage.onload = () => { isGroundObstacleImageLoaded = true; assetLoaded(); };
+        skyObstacleImage.onload  = () => { isSkyObstacleImageLoaded = true; assetLoaded(); };
+        iwaImage.onload          = () => { isIwaImageLoaded = true; assetLoaded(); };
+        backgroundImage.onload   = () => { isBackgroundImageLoaded = true; assetLoaded(); };
+        jimenImage.onload        = () => { isJimenImageLoaded = true; assetLoaded(); };
+        
+        playerImage.onerror = () => { console.error("pagu.pngの読み込みに失敗しました。"); assetLoaded(); };
+        groundObstacleImage.onerror = () => { console.error("zeri.pngの読み込みに失敗しました。"); assetLoaded(); };
+        skyObstacleImage.onerror = () => { console.error("obake.pngの読み込みに失敗しました。"); assetLoaded(); };
+        iwaImage.onerror = () => { console.error("iwa.pngの読み込みに失敗しました。"); assetLoaded(); };
+        backgroundImage.onerror = () => { console.error("haikei.pngの読み込みに失敗しました。"); assetLoaded(); };
+        jimenImage.onerror = () => { console.error("jimen.pngの読み込みに失敗しました。"); assetLoaded(); };
+    </script>
+</body>
+</html>
